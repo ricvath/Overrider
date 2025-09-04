@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 12px;
+      background: var(--figma-color-bg);
+      color: var(--figma-color-text);
+    }
+    
+    .header {
+      margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--figma-color-border);
+    }
+    
+    .status {
+      padding: 12px;
+      margin-bottom: 16px;
+      border-radius: 6px;
+      font-size: 11px;
+      text-align: center;
+    }
+    
+    .status.info {
+      background: var(--figma-color-bg-secondary);
+      border: 1px solid var(--figma-color-border);
+    }
+    
+    .status.success {
+      background: #e8f5e8;
+      color: #0d7217;
+      border: 1px solid #9bc53d;
+    }
+    
+    .overrides-container {
+      display: none;
+    }
+    
+    .refresh-btn {
+      background: var(--figma-color-bg-brand);
+      color: var(--figma-color-text-onbrand);
+      border: none;
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 11px;
+      cursor: pointer;
+      margin-bottom: 12px;
+      width: 100%;
+    }
+    
+    .refresh-btn:hover {
+      opacity: 0.8;
+    }
+    
+    .overrides-list {
+      margin-top: 12px;
+    }
+    
+    .override-item {
+      background: var(--figma-color-bg-secondary);
+      border: 1px solid var(--figma-color-border);
+      border-radius: 6px;
+      padding: 12px;
+      margin-bottom: 8px;
+      font-size: 11px;
+    }
+    
+    .override-property {
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: var(--figma-color-text);
+    }
+    
+    .override-values {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    
+    .value-column {
+      padding: 6px 8px;
+      border-radius: 4px;
+      font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+      font-size: 10px;
+    }
+    
+    .main-value {
+      background: #f0f0f0;
+      color: #333;
+      border: 1px solid #ddd;
+    }
+    
+    .instance-value {
+      background: #fff3cd;
+      color: #856404;
+      border: 1px solid #ffeaa7;
+    }
+    
+    .reset-btn {
+      background: var(--figma-color-bg-brand);
+      color: var(--figma-color-text-onbrand);
+      border: none;
+      padding: 4px 8px;
+      border-radius: 4px;
+      font-size: 10px;
+      cursor: pointer;
+      float: right;
+    }
+    
+    .reset-btn:hover {
+      opacity: 0.8;
+    }
+    
+    .no-overrides {
+      text-align: center;
+      padding: 20px;
+      color: var(--figma-color-text-secondary);
+      font-style: italic;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h3 style="margin: 0; font-size: 14px;">Overrider</h3>
+    <p style="margin: 8px 0 0 0; color: var(--figma-color-text-secondary); font-size: 11px;">
+      Selective Instance Override Manager
+    </p>
+  </div>
+  
+  <div id="status" class="status info">
+    Select a component instance to analyze overrides.
+  </div>
+  
+  <div class="overrides-container" id="overrides-container">
+    <button class="refresh-btn" id="refresh-btn">Refresh Analysis</button>
+    <div id="overrides-list" class="overrides-list">
+      <!-- Override items will be populated here -->
+    </div>
+  </div>
+
+  <script>
+    let currentSelection = null;
+    
+    // Request initial selection info
+    parent.postMessage({ pluginMessage: { type: 'get-selection-info' } }, '*');
+    
+    // Listen for messages from the plugin code
+    window.onmessage = (event) => {
+      const msg = event.data.pluginMessage;
+      
+      if (msg.type === 'selection-info') {
+        handleSelectionInfo(msg);
+      } else if (msg.type === 'overrides-result') {
+        handleOverridesResult(msg);
+      }
+    };
+    
+    function handleSelectionInfo(msg) {
+      const statusEl = document.getElementById('status');
+      const overridesContainer = document.getElementById('overrides-container');
+      
+      if (msg.status === 'valid-instance') {
+        statusEl.className = 'status success';
+        statusEl.textContent = msg.message;
+        currentSelection = {
+          nodeId: msg.nodeId,
+          nodeName: msg.nodeName,
+          mainComponentName: msg.mainComponentName
+        };
+        overridesContainer.style.display = 'block';
+      } else {
+        statusEl.className = 'status info';
+        statusEl.textContent = msg.message;
+        currentSelection = null;
+        overridesContainer.style.display = 'none';
+      }
+    }
+    
+    function handleOverridesResult(msg) {
+      const overridesList = document.getElementById('overrides-list');
+      
+      if (msg.error) {
+        overridesList.innerHTML = `<div class="no-overrides">Error: ${msg.error}</div>`;
+        return;
+      }
+      
+      if (msg.overrides.length === 0) {
+        overridesList.innerHTML = '<div class="no-overrides">No overrides found - this instance matches the main component perfectly!</div>';
+        return;
+      }
+      
+      // Display overrides
+      overridesList.innerHTML = msg.overrides.map(override => `
+        <div class="override-item">
+          <div class="override-property">${formatPropertyName(override.property)}</div>
+          <div class="override-values">
+            <div class="value-column main-value">
+              <div style="font-size: 9px; margin-bottom: 2px; opacity: 0.7;">Main Component:</div>
+              ${override.displayMainValue}
+            </div>
+            <div class="value-column instance-value">
+              <div style="font-size: 9px; margin-bottom: 2px; opacity: 0.7;">Current Instance:</div>
+              ${override.displayInstanceValue}
+            </div>
+          </div>
+          <button class="reset-btn" onclick="resetProperty('${override.property}')">Reset</button>
+          <div style="clear: both;"></div>
+        </div>
+      `).join('');
+    }
+    
+    function formatPropertyName(property) {
+      const names = {
+        'fills': 'Fill Color',
+        'strokes': 'Stroke Color', 
+        'cornerRadius': 'Corner Radius',
+        'opacity': 'Opacity',
+        'strokeWeight': 'Stroke Weight',
+        'itemSpacing': 'Auto Layout Gap',
+        'paddingTop': 'Padding Top',
+        'paddingRight': 'Padding Right',
+        'paddingBottom': 'Padding Bottom',
+        'paddingLeft': 'Padding Left'
+      };
+      
+      // Handle text-related properties with indices
+      if (property.startsWith('text-content-')) {
+        const index = property.split('-')[2];
+        return `Text Content ${parseInt(index) + 1}`;
+      }
+      if (property.startsWith('font-size-')) {
+        const index = property.split('-')[2];
+        return `Font Size ${parseInt(index) + 1}`;
+      }
+      if (property.startsWith('font-family-')) {
+        const index = property.split('-')[2];
+        return `Font Family ${parseInt(index) + 1}`;
+      }
+      if (property.startsWith('text-color-')) {
+        const index = property.split('-')[2];
+        return `Text Color ${parseInt(index) + 1}`;
+      }
+      if (property.startsWith('text-style-')) {
+        const index = property.split('-')[2];
+        return `Text Style ${parseInt(index) + 1}`;
+      }
+      
+      return names[property] || property;
+    }
+    
+    function resetProperty(property) {
+      // This will be implemented in the next milestone
+      console.log('Reset property:', property);
+      alert('Reset functionality coming in Milestone 5!');
+    }
+    
+    // Analyze button
+    document.getElementById('refresh-btn').onclick = () => {
+      parent.postMessage({ pluginMessage: { type: 'analyze-overrides' } }, '*');
+    };
+  </script>
+</body>
+</html>
