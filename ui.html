@@ -157,6 +157,8 @@
         handleSelectionInfo(msg);
       } else if (msg.type === 'overrides-result') {
         handleOverridesResult(msg);
+      } else if (msg.type === 'reset-result') {
+        handleResetResult(msg);
       }
     };
     
@@ -221,11 +223,21 @@
         'cornerRadius': 'Corner Radius',
         'opacity': 'Opacity',
         'strokeWeight': 'Stroke Weight',
-        'itemSpacing': 'Auto Layout Gap',
+        'itemSpacing': 'Gap',
+        'paddingH': 'Padding H',
+        'paddingV': 'Padding V',
         'paddingTop': 'Padding Top',
         'paddingRight': 'Padding Right',
         'paddingBottom': 'Padding Bottom',
-        'paddingLeft': 'Padding Left'
+        'paddingLeft': 'Padding Left',
+        'width': 'Width',
+        'height': 'Height',
+        'primaryAxisSizingMode': 'Primary Sizing',
+        'counterAxisSizingMode': 'Counter Sizing',
+        'primaryAxisAlignItems': 'Primary Alignment',
+        'counterAxisAlignItems': 'Counter Alignment',
+        'rotation': 'Rotation',
+        'effects': 'Effects'
       };
       
       // Handle text-related properties with indices
@@ -254,9 +266,17 @@
     }
     
     function resetProperty(property) {
-      // This will be implemented in the next milestone
-      console.log('Reset property:', property);
-      alert('Reset functionality coming in Milestone 5!');
+      parent.postMessage({ pluginMessage: { type: 'reset-property', property: property } }, '*');
+    }
+    
+    function handleResetResult(msg) {
+      if (msg.success) {
+        // Success feedback - the analysis will automatically refresh
+        console.log(`Successfully reset ${msg.property}`);
+      } else {
+        // Show error message
+        alert(`Reset failed: ${msg.error}`);
+      }
     }
     
     // Analyze button

@@ -24,6 +24,9 @@ figma.ui.onmessage = (msg: PluginMessage) => {
     case 'analyze-overrides':
       analyzeOverrides();
       break;
+    case 'reset-property':
+      resetProperty(msg.property);
+      break;
     case 'close':
       figma.closePlugin();
       break;
@@ -124,7 +127,7 @@ async function analyzeOverridesForNode(instance: InstanceNode, mainComponent: Co
     return;
   }
   
-  const overrides = compareProperties(instance, mainComponent);
+  const overrides = await compareProperties(instance, mainComponent);
   
   figma.ui.postMessage({
     type: 'overrides-result',
@@ -133,7 +136,7 @@ async function analyzeOverridesForNode(instance: InstanceNode, mainComponent: Co
   });
 }
 
-function compareProperties(instance: InstanceNode, mainComponent: ComponentNode): Override[] {
+async function compareProperties(instance: InstanceNode, mainComponent: ComponentNode): Promise<Override[]> {
   const overrides: Override[] = [];
   
   // Compare fills
@@ -142,8 +145,8 @@ function compareProperties(instance: InstanceNode, mainComponent: ComponentNode)
       property: 'fills',
       instanceValue: instance.fills,
       mainValue: mainComponent.fills,
-      displayInstanceValue: formatFills(instance.fills as Paint[]),
-      displayMainValue: formatFills(mainComponent.fills as Paint[])
+      displayInstanceValue: await formatFillsWithVariables(instance.fills as Paint[], instance),
+      displayMainValue: await formatFillsWithVariables(mainComponent.fills as Paint[], mainComponent)
     });
   }
   
@@ -153,8 +156,8 @@ function compareProperties(instance: InstanceNode, mainComponent: ComponentNode)
       property: 'strokes',
       instanceValue: instance.strokes,
       mainValue: mainComponent.strokes,
-      displayInstanceValue: formatStrokes(instance.strokes as Paint[]),
-      displayMainValue: formatStrokes(mainComponent.strokes as Paint[])
+      displayInstanceValue: await formatFillsWithVariables(instance.strokes as Paint[], instance),
+      displayMainValue: await formatFillsWithVariables(mainComponent.strokes as Paint[], mainComponent)
     });
   }
   
@@ -164,8 +167,8 @@ function compareProperties(instance: InstanceNode, mainComponent: ComponentNode)
       property: 'cornerRadius',
       instanceValue: instance.cornerRadius,
       mainValue: mainComponent.cornerRadius,
-      displayInstanceValue: `${String(instance.cornerRadius)}px`,
-      displayMainValue: `${String(mainComponent.cornerRadius)}px`
+      displayInstanceValue: await formatSpacingWithVariables(instance, 'cornerRadius'),
+      displayMainValue: await formatSpacingWithVariables(mainComponent, 'cornerRadius')
     });
   }
   
@@ -175,8 +178,8 @@ function compareProperties(instance: InstanceNode, mainComponent: ComponentNode)
       property: 'opacity',
       instanceValue: instance.opacity,
       mainValue: mainComponent.opacity,
-      displayInstanceValue: `${Math.round(instance.opacity * 100)}%`,
-      displayMainValue: `${Math.round(mainComponent.opacity * 100)}%`
+      displayInstanceValue: await formatOpacityWithVariables(instance),
+      displayMainValue: await formatOpacityWithVariables(mainComponent)
     });
   }
   
@@ -186,8 +189,8 @@ function compareProperties(instance: InstanceNode, mainComponent: ComponentNode)
       property: 'strokeWeight',
       instanceValue: instance.strokeWeight,
       mainValue: mainComponent.strokeWeight,
-      displayInstanceValue: `${String(instance.strokeWeight)}px`,
-      displayMainValue: `${String(mainComponent.strokeWeight)}px`
+      displayInstanceValue: await formatSpacingWithVariables(instance, 'strokeWeight'),
+      displayMainValue: await formatSpacingWithVariables(mainComponent, 'strokeWeight')
     });
   }
   
@@ -198,54 +201,156 @@ function compareProperties(instance: InstanceNode, mainComponent: ComponentNode)
         property: 'itemSpacing',
         instanceValue: instance.itemSpacing,
         mainValue: mainComponent.itemSpacing,
-        displayInstanceValue: `${String(instance.itemSpacing)}px`,
-        displayMainValue: `${String(mainComponent.itemSpacing)}px`
+        displayInstanceValue: await formatSpacingWithVariables(instance, 'itemSpacing'),
+        displayMainValue: await formatSpacingWithVariables(mainComponent, 'itemSpacing')
       });
     }
     
-    if (instance.paddingTop !== mainComponent.paddingTop) {
+    // Smart padding detection - combine when possible
+    const instancePadH = instance.paddingLeft === instance.paddingRight;
+    const instancePadV = instance.paddingTop === instance.paddingBottom;
+    const mainPadH = mainComponent.paddingLeft === mainComponent.paddingRight;
+    const mainPadV = mainComponent.paddingTop === mainComponent.paddingBottom;
+    
+    // Check horizontal padding
+    if (instance.paddingLeft !== mainComponent.paddingLeft || instance.paddingRight !== mainComponent.paddingRight) {
+      if (instancePadH && mainPadH && instance.paddingLeft === instance.paddingRight && mainComponent.paddingLeft === mainComponent.paddingRight) {
+        // Both have matching H padding - show as combined
+        overrides.push({
+          property: 'paddingH',
+          instanceValue: instance.paddingLeft,
+          mainValue: mainComponent.paddingLeft,
+          displayInstanceValue: await formatSpacingWithVariables(instance, 'paddingLeft'),
+          displayMainValue: await formatSpacingWithVariables(mainComponent, 'paddingLeft')
+        });
+      } else {
+        // Show individual left/right
+        if (instance.paddingLeft !== mainComponent.paddingLeft) {
+          overrides.push({
+            property: 'paddingLeft',
+            instanceValue: instance.paddingLeft,
+            mainValue: mainComponent.paddingLeft,
+            displayInstanceValue: await formatSpacingWithVariables(instance, 'paddingLeft'),
+            displayMainValue: await formatSpacingWithVariables(mainComponent, 'paddingLeft')
+          });
+        }
+        if (instance.paddingRight !== mainComponent.paddingRight) {
+          overrides.push({
+            property: 'paddingRight',
+            instanceValue: instance.paddingRight,
+            mainValue: mainComponent.paddingRight,
+            displayInstanceValue: await formatSpacingWithVariables(instance, 'paddingRight'),
+            displayMainValue: await formatSpacingWithVariables(mainComponent, 'paddingRight')
+          });
+        }
+      }
+    }
+    
+    // Check vertical padding
+    if (instance.paddingTop !== mainComponent.paddingTop || instance.paddingBottom !== mainComponent.paddingBottom) {
+      if (instancePadV && mainPadV && instance.paddingTop === instance.paddingBottom && mainComponent.paddingTop === mainComponent.paddingBottom) {
+        // Both have matching V padding - show as combined
+        overrides.push({
+          property: 'paddingV',
+          instanceValue: instance.paddingTop,
+          mainValue: mainComponent.paddingTop,
+          displayInstanceValue: await formatSpacingWithVariables(instance, 'paddingTop'),
+          displayMainValue: await formatSpacingWithVariables(mainComponent, 'paddingTop')
+        });
+      } else {
+        // Show individual top/bottom
+        if (instance.paddingTop !== mainComponent.paddingTop) {
+          overrides.push({
+            property: 'paddingTop',
+            instanceValue: instance.paddingTop,
+            mainValue: mainComponent.paddingTop,
+            displayInstanceValue: await formatSpacingWithVariables(instance, 'paddingTop'),
+            displayMainValue: await formatSpacingWithVariables(mainComponent, 'paddingTop')
+          });
+        }
+        if (instance.paddingBottom !== mainComponent.paddingBottom) {
+          overrides.push({
+            property: 'paddingBottom',
+            instanceValue: instance.paddingBottom,
+            mainValue: mainComponent.paddingBottom,
+            displayInstanceValue: await formatSpacingWithVariables(instance, 'paddingBottom'),
+            displayMainValue: await formatSpacingWithVariables(mainComponent, 'paddingBottom')
+          });
+        }
+      }
+    }
+  }
+  
+  // Compare width and height - focus on sizing modes, not pixel values
+  if (hasSizingModeChange(instance, mainComponent, 'width')) {
+    overrides.push({
+      property: 'width',
+      instanceValue: instance.width,
+      mainValue: mainComponent.width,
+      displayInstanceValue: await formatSizeWithSizingMode(instance, 'width'),
+      displayMainValue: await formatSizeWithSizingMode(mainComponent, 'width')
+    });
+  }
+  
+  if (hasSizingModeChange(instance, mainComponent, 'height')) {
+    overrides.push({
+      property: 'height',
+      instanceValue: instance.height,
+      mainValue: mainComponent.height,
+      displayInstanceValue: await formatSizeWithSizingMode(instance, 'height'),
+      displayMainValue: await formatSizeWithSizingMode(mainComponent, 'height')
+    });
+  }
+  
+  // Compare auto layout alignment
+  if ('layoutMode' in instance && instance.layoutMode !== 'NONE' && 'layoutMode' in mainComponent && mainComponent.layoutMode !== 'NONE') {
+    // Primary axis alignment
+    if (instance.primaryAxisAlignItems !== mainComponent.primaryAxisAlignItems) {
       overrides.push({
-        property: 'paddingTop',
-        instanceValue: instance.paddingTop,
-        mainValue: mainComponent.paddingTop,
-        displayInstanceValue: `${String(instance.paddingTop)}px`,
-        displayMainValue: `${String(mainComponent.paddingTop)}px`
+        property: 'primaryAxisAlignItems',
+        instanceValue: instance.primaryAxisAlignItems,
+        mainValue: mainComponent.primaryAxisAlignItems,
+        displayInstanceValue: formatAlignment(instance.primaryAxisAlignItems),
+        displayMainValue: formatAlignment(mainComponent.primaryAxisAlignItems)
       });
     }
     
-    if (instance.paddingRight !== mainComponent.paddingRight) {
+    // Counter axis alignment
+    if (instance.counterAxisAlignItems !== mainComponent.counterAxisAlignItems) {
       overrides.push({
-        property: 'paddingRight',
-        instanceValue: instance.paddingRight,
-        mainValue: mainComponent.paddingRight,
-        displayInstanceValue: `${String(instance.paddingRight)}px`,
-        displayMainValue: `${String(mainComponent.paddingRight)}px`
-      });
-    }
-    
-    if (instance.paddingBottom !== mainComponent.paddingBottom) {
-      overrides.push({
-        property: 'paddingBottom',
-        instanceValue: instance.paddingBottom,
-        mainValue: mainComponent.paddingBottom,
-        displayInstanceValue: `${String(instance.paddingBottom)}px`,
-        displayMainValue: `${String(mainComponent.paddingBottom)}px`
-      });
-    }
-    
-    if (instance.paddingLeft !== mainComponent.paddingLeft) {
-      overrides.push({
-        property: 'paddingLeft',
-        instanceValue: instance.paddingLeft,
-        mainValue: mainComponent.paddingLeft,
-        displayInstanceValue: `${String(instance.paddingLeft)}px`,
-        displayMainValue: `${String(mainComponent.paddingLeft)}px`
+        property: 'counterAxisAlignItems',
+        instanceValue: instance.counterAxisAlignItems,
+        mainValue: mainComponent.counterAxisAlignItems,
+        displayInstanceValue: formatAlignment(instance.counterAxisAlignItems),
+        displayMainValue: formatAlignment(mainComponent.counterAxisAlignItems)
       });
     }
   }
   
+  // Compare rotation
+  if (instance.rotation !== mainComponent.rotation) {
+    overrides.push({
+      property: 'rotation',
+      instanceValue: instance.rotation,
+      mainValue: mainComponent.rotation,
+      displayInstanceValue: `${Math.round(instance.rotation * 180 / Math.PI)}°`,
+      displayMainValue: `${Math.round(mainComponent.rotation * 180 / Math.PI)}°`
+    });
+  }
+  
+  // Compare effects (shadows, blur, etc.)
+  if (JSON.stringify(instance.effects) !== JSON.stringify(mainComponent.effects)) {
+    overrides.push({
+      property: 'effects',
+      instanceValue: instance.effects,
+      mainValue: mainComponent.effects,
+      displayInstanceValue: formatEffects(instance.effects as Effect[]),
+      displayMainValue: formatEffects(mainComponent.effects as Effect[])
+    });
+  }
+  
   // Compare text content and font properties for text nodes within the component
-  compareChildrenProperties(instance, mainComponent, overrides);
+  await compareChildrenProperties(instance, mainComponent, overrides);
   
   return overrides;
 }
@@ -282,7 +387,7 @@ function formatStrokes(strokes: Paint[]): string {
   }).join(', ');
 }
 
-function compareChildrenProperties(instance: InstanceNode, mainComponent: ComponentNode, overrides: Override[]) {
+async function compareChildrenProperties(instance: InstanceNode, mainComponent: ComponentNode, overrides: Override[]) {
   // Find all text nodes in both the instance and main component
   const instanceTextNodes = findTextNodes(instance);
   const mainTextNodes = findTextNodes(mainComponent);
@@ -309,8 +414,8 @@ function compareChildrenProperties(instance: InstanceNode, mainComponent: Compon
         property: `text-style-${i}`,
         instanceValue: instanceText.textStyleId,
         mainValue: mainText.textStyleId,
-        displayInstanceValue: instanceText.textStyleId ? 'Custom Style' : 'No Style',
-        displayMainValue: mainText.textStyleId ? 'Default Style' : 'No Style'
+        displayInstanceValue: await formatTextStyleWithVariables(instanceText.textStyleId, instanceText),
+        displayMainValue: await formatTextStyleWithVariables(mainText.textStyleId, mainText)
       });
     } else {
       // Only check individual properties if text style is the same
@@ -321,8 +426,8 @@ function compareChildrenProperties(instance: InstanceNode, mainComponent: Compon
           property: `font-size-${i}`,
           instanceValue: instanceText.fontSize,
           mainValue: mainText.fontSize,
-          displayInstanceValue: `${String(instanceText.fontSize)}px`,
-          displayMainValue: `${String(mainText.fontSize)}px`
+          displayInstanceValue: await formatFontSizeWithVariables(instanceText),
+          displayMainValue: await formatFontSizeWithVariables(mainText)
         });
       }
       
@@ -346,8 +451,8 @@ function compareChildrenProperties(instance: InstanceNode, mainComponent: Compon
         property: `text-color-${i}`,
         instanceValue: instanceText.fills,
         mainValue: mainText.fills,
-        displayInstanceValue: formatFills(instanceText.fills as Paint[]),
-        displayMainValue: formatFills(mainText.fills as Paint[])
+        displayInstanceValue: await formatFillsWithVariables(instanceText.fills as Paint[], instanceText),
+        displayMainValue: await formatFillsWithVariables(mainText.fills as Paint[], mainText)
       });
     }
   }
@@ -395,15 +500,554 @@ function formatTextStyle(styleId: string): string {
   return 'Custom Style';
 }
 
-function formatFontSize(textNode: TextNode): string {
+async function formatFillsWithVariables(fills: Paint[], node: any): Promise<string> {
+  if (!fills || fills.length === 0) return 'None';
+  
+  const fillDescriptions: string[] = [];
+  
+  for (let i = 0; i < fills.length; i++) {
+    const fill = fills[i];
+    if (fill.type === 'SOLID') {
+      let foundVariable = false;
+      
+      // Check if this fill is bound to a variable (for regular nodes)
+      if (node.boundVariables?.fills && node.boundVariables.fills[i]?.type === 'VARIABLE_ALIAS') {
+        try {
+          const variable = await figma.variables.getVariableByIdAsync(node.boundVariables.fills[i].id);
+          if (variable) {
+            const color = fill.color;
+            const r = Math.round(color.r * 255).toString(16);
+            const g = Math.round(color.g * 255).toString(16);
+            const b = Math.round(color.b * 255).toString(16);
+            const hexColor = `#${r.length < 2 ? '0' + r : r}${g.length < 2 ? '0' + g : g}${b.length < 2 ? '0' + b : b}`;
+            fillDescriptions.push(`${variable.name} (${hexColor})`);
+            foundVariable = true;
+          }
+        } catch (e) {
+          // Variable not found, continue
+        }
+      }
+      
+      // Check for text node fill variables (textRangeFills array)
+      if (!foundVariable && node.type === 'TEXT' && node.boundVariables?.textRangeFills && node.boundVariables.textRangeFills.length > 0) {
+        try {
+          // For text nodes, check the first textRangeFills entry
+          const textFillBinding = node.boundVariables.textRangeFills[0];
+          if (textFillBinding && textFillBinding.length > i && textFillBinding[i]?.type === 'VARIABLE_ALIAS') {
+            const variable = await figma.variables.getVariableByIdAsync(textFillBinding[i].id);
+            if (variable) {
+              const color = fill.color;
+              const r = Math.round(color.r * 255).toString(16);
+              const g = Math.round(color.g * 255).toString(16);
+              const b = Math.round(color.b * 255).toString(16);
+              const hexColor = `#${r.length < 2 ? '0' + r : r}${g.length < 2 ? '0' + g : g}${b.length < 2 ? '0' + b : b}`;
+              fillDescriptions.push(`${variable.name} (${hexColor})`);
+              foundVariable = true;
+            }
+          }
+        } catch (e) {
+          // Variable not found, continue
+        }
+      }
+      
+      if (!foundVariable) {
+        // Fallback to hex color
+        const color = fill.color;
+        const r = Math.round(color.r * 255).toString(16);
+        const g = Math.round(color.g * 255).toString(16);
+        const b = Math.round(color.b * 255).toString(16);
+        fillDescriptions.push(`#${r.length < 2 ? '0' + r : r}${g.length < 2 ? '0' + g : g}${b.length < 2 ? '0' + b : b}`);
+      }
+    } else {
+      fillDescriptions.push(fill.type);
+    }
+  }
+  
+  return fillDescriptions.join(', ');
+}
+
+async function formatSpacingWithVariables(node: any, property: string): Promise<string> {
+  // For corner radius, check individual corner variables if general one isn't bound
+  if (property === 'cornerRadius') {
+    // Check if general corner radius is bound
+    if (node.boundVariables?.cornerRadius?.type === 'VARIABLE_ALIAS') {
+      try {
+        const variable = await figma.variables.getVariableByIdAsync(node.boundVariables.cornerRadius.id);
+        if (variable) {
+          return `${variable.name} (${String(node[property])}px)`;
+        }
+      } catch (e) {
+        // Variable not found, continue to check individual corners
+      }
+    }
+    
+    // Check individual corner variables
+    const cornerProps = ['topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius'];
+    for (const cornerProp of cornerProps) {
+      if (node.boundVariables?.[cornerProp]?.type === 'VARIABLE_ALIAS') {
+        try {
+          const variable = await figma.variables.getVariableByIdAsync(node.boundVariables[cornerProp].id);
+          if (variable) {
+            return `${variable.name} (${String(node[property])}px)`;
+          }
+        } catch (e) {
+          // Continue checking other corners
+        }
+      }
+    }
+  } else {
+    // Check if the property is bound to a variable
+    if (node.boundVariables?.[property]?.type === 'VARIABLE_ALIAS') {
+      try {
+        const variable = await figma.variables.getVariableByIdAsync(node.boundVariables[property].id);
+        if (variable) {
+          return `${variable.name} (${String(node[property])}px)`;
+        }
+      } catch (e) {
+        // Variable not found, fall back to pixel value
+      }
+    }
+  }
+  
+  // Fallback to pixel value
+  return `${String(node[property])}px`;
+}
+
+async function formatTextStyleWithVariables(styleId: string | symbol, textNode?: TextNode): Promise<string> {
+  if (!styleId || styleId === figma.mixed) {
+    // No style - show actual font properties
+    if (textNode) {
+      const font = textNode.fontName as FontName;
+      return `${font.family} ${font.style}, ${String(textNode.fontSize)}px`;
+    }
+    return 'No Style';
+  }
+  
+  try {
+    const textStyle = await figma.getStyleByIdAsync(styleId as string);
+    if (textStyle && textStyle.type === 'TEXT') {
+      // Show style name with actual rendered values
+      if (textNode) {
+        const font = textNode.fontName as FontName;
+        return `${textStyle.name} (${font.family} ${font.style}, ${String(textNode.fontSize)}px)`;
+      }
+      return `${textStyle.name} (Text Style)`;
+    }
+  } catch (e) {
+    // Style not found
+  }
+  
+  // Custom style - show actual font properties
+  if (textNode) {
+    const font = textNode.fontName as FontName;
+    return `${font.family} ${font.style}, ${String(textNode.fontSize)}px`;
+  }
+  return 'Custom Style';
+}
+
+async function formatFontSizeWithVariables(textNode: TextNode): Promise<string> {
   // Check if font size is bound to a variable
-  if (textNode.boundVariables && textNode.boundVariables.fontSize) {
-    const variable = figma.variables.getVariableById(textNode.boundVariables.fontSize.id);
-    if (variable) {
-      return `${variable.name} (Variable)`;
+  if (textNode.boundVariables?.fontSize?.type === 'VARIABLE_ALIAS') {
+    try {
+      const variable = await figma.variables.getVariableByIdAsync(textNode.boundVariables.fontSize.id);
+      if (variable) {
+        return `${variable.name} (${String(textNode.fontSize)}px)`;
+      }
+    } catch (e) {
+      // Variable not found, fall back to pixel value
     }
   }
   
   // Fallback to pixel value
   return `${String(textNode.fontSize)}px`;
+}
+
+async function formatOpacityWithVariables(node: any): Promise<string> {
+  // Check if opacity is bound to a variable
+  if (node.boundVariables?.opacity?.type === 'VARIABLE_ALIAS') {
+    try {
+      const variable = await figma.variables.getVariableByIdAsync(node.boundVariables.opacity.id);
+      if (variable) {
+        return `${variable.name} (${Math.round(node.opacity * 100)}%)`;
+      }
+    } catch (e) {
+      // Variable not found, fall back to percentage value
+    }
+  }
+  
+  // Fallback to percentage value
+  return `${Math.round(node.opacity * 100)}%`;
+}
+
+async function formatSizeWithVariables(node: any, property: string): Promise<string> {
+  // Check if the size property is bound to a variable
+  if (node.boundVariables?.[property]?.type === 'VARIABLE_ALIAS') {
+    try {
+      const variable = await figma.variables.getVariableByIdAsync(node.boundVariables[property].id);
+      if (variable) {
+        return `${variable.name} (${Math.round(node[property])}px)`;
+      }
+    } catch (e) {
+      // Variable not found, fall back to pixel value
+    }
+  }
+  
+  // Fallback to pixel value
+  return `${Math.round(node[property])}px`;
+}
+
+async function formatSizeWithSizingMode(node: any, property: string): Promise<string> {
+  const value = Math.round(node[property]);
+  
+  // First check if there's a variable
+  let variableName = null;
+  if (node.boundVariables?.[property]?.type === 'VARIABLE_ALIAS') {
+    try {
+      const variable = await figma.variables.getVariableByIdAsync(node.boundVariables[property].id);
+      if (variable) {
+        variableName = variable.name;
+      }
+    } catch (e) {
+      // Variable not found
+    }
+  }
+  
+  // Determine sizing mode based on layout properties
+  let sizingMode = 'Fixed'; // Default
+  
+  // Check if this is an auto layout node
+  if ('layoutMode' in node && (node.layoutMode === 'VERTICAL' || node.layoutMode === 'HORIZONTAL')) {
+    if (property === 'width') {
+      // For width in auto layout
+      if (node.layoutMode === 'HORIZONTAL') {
+        // In horizontal layout, width depends on primaryAxisSizingMode
+        sizingMode = node.primaryAxisSizingMode === 'AUTO' ? 'Hug' : 
+                    node.primaryAxisSizingMode === 'FILL' ? 'Fill' : 'Fixed';
+      } else {
+        // In vertical layout, width depends on counterAxisSizingMode  
+        sizingMode = node.counterAxisSizingMode === 'AUTO' ? 'Hug' :
+                    node.counterAxisSizingMode === 'FILL' ? 'Fill' : 'Fixed';
+      }
+    } else if (property === 'height') {
+      // For height in auto layout
+      if (node.layoutMode === 'VERTICAL') {
+        // In vertical layout, height depends on primaryAxisSizingMode
+        sizingMode = node.primaryAxisSizingMode === 'AUTO' ? 'Hug' :
+                    node.primaryAxisSizingMode === 'FILL' ? 'Fill' : 'Fixed';
+      } else {
+        // In horizontal layout, height depends on counterAxisSizingMode
+        sizingMode = node.counterAxisSizingMode === 'AUTO' ? 'Hug' :
+                    node.counterAxisSizingMode === 'FILL' ? 'Fill' : 'Fixed';
+      }
+    }
+  }
+  
+  // Format the display value
+  const baseValue = variableName ? `${variableName} (${value}px)` : `${value}px`;
+  
+  if (sizingMode === 'Fixed') {
+    return `${baseValue} (Fixed)`;
+  } else {
+    return `${sizingMode} (${baseValue})`;
+  }
+}
+
+function formatSizingMode(mode: any, axis: string): string {
+  if (mode === 'FIXED') return 'Fixed';
+  if (mode === 'AUTO') return axis === 'primary' ? 'Hug' : 'Hug';
+  if (mode === 'FILL') return 'Fill';
+  return String(mode);
+}
+
+function formatConstraints(constraints: any): string {
+  if (!constraints) return 'None';
+  
+  const horizontal = constraints.horizontal || 'LEFT';
+  const vertical = constraints.vertical || 'TOP';
+  
+  const hMap: any = {
+    'LEFT': 'Left',
+    'RIGHT': 'Right', 
+    'CENTER': 'Center',
+    'LEFT_RIGHT': 'Left & Right',
+    'SCALE': 'Scale'
+  };
+  
+  const vMap: any = {
+    'TOP': 'Top',
+    'BOTTOM': 'Bottom',
+    'CENTER': 'Center', 
+    'TOP_BOTTOM': 'Top & Bottom',
+    'SCALE': 'Scale'
+  };
+  
+  return `${hMap[horizontal] || horizontal}, ${vMap[vertical] || vertical}`;
+}
+
+function formatEffects(effects: Effect[]): string {
+  if (!effects || effects.length === 0) return 'None';
+  
+  return effects.filter(effect => effect.visible !== false).map(effect => {
+    switch (effect.type) {
+      case 'DROP_SHADOW':
+        return 'Drop Shadow';
+      case 'INNER_SHADOW':
+        return 'Inner Shadow';
+      case 'LAYER_BLUR':
+        return 'Layer Blur';
+      case 'BACKGROUND_BLUR':
+        return 'Background Blur';
+      default:
+        return effect.type;
+    }
+  }).join(', ') || 'None';
+}
+
+async function resetProperty(property: string) {
+  const selection = figma.currentPage.selection;
+  
+  if (selection.length !== 1 || selection[0].type !== 'INSTANCE') {
+    figma.ui.postMessage({
+      type: 'reset-result',
+      success: false,
+      error: 'Please select a single component instance'
+    });
+    return;
+  }
+  
+  const instance = selection[0] as InstanceNode;
+  const mainComponent = await instance.getMainComponentAsync();
+  
+  if (!mainComponent) {
+    figma.ui.postMessage({
+      type: 'reset-result',
+      success: false,
+      error: 'Could not find main component'
+    });
+    return;
+  }
+  
+  try {
+    if (property === 'fills') {
+      instance.fills = mainComponent.fills;
+    } else if (property === 'strokes') {
+      instance.strokes = mainComponent.strokes;
+    } else if (property === 'cornerRadius') {
+      instance.cornerRadius = mainComponent.cornerRadius;
+    } else if (property === 'opacity') {
+      instance.opacity = mainComponent.opacity;
+    } else if (property === 'strokeWeight') {
+      instance.strokeWeight = mainComponent.strokeWeight;
+    } else if (property === 'itemSpacing') {
+      instance.itemSpacing = mainComponent.itemSpacing;
+    } else if (property === 'paddingH') {
+      instance.paddingLeft = mainComponent.paddingLeft;
+      instance.paddingRight = mainComponent.paddingRight;
+    } else if (property === 'paddingV') {
+      instance.paddingTop = mainComponent.paddingTop;
+      instance.paddingBottom = mainComponent.paddingBottom;
+    } else if (property === 'paddingLeft') {
+      instance.paddingLeft = mainComponent.paddingLeft;
+    } else if (property === 'paddingRight') {
+      instance.paddingRight = mainComponent.paddingRight;
+    } else if (property === 'paddingTop') {
+      instance.paddingTop = mainComponent.paddingTop;
+    } else if (property === 'paddingBottom') {
+      instance.paddingBottom = mainComponent.paddingBottom;
+    } else if (property === 'width') {
+      // For width reset, copy sizing mode if it's auto layout
+      if ('primaryAxisSizingMode' in instance && 'primaryAxisSizingMode' in mainComponent) {
+        if (instance.layoutMode === 'HORIZONTAL') {
+          instance.primaryAxisSizingMode = mainComponent.primaryAxisSizingMode;
+        } else if (instance.layoutMode === 'VERTICAL') {
+          instance.counterAxisSizingMode = mainComponent.counterAxisSizingMode;
+        }
+      }
+      // Only set fixed width if sizing mode is FIXED
+      if (shouldSetFixedSize(instance, mainComponent, 'width')) {
+        instance.resize(mainComponent.width, instance.height);
+      }
+    } else if (property === 'height') {
+      // For height reset, copy sizing mode if it's auto layout  
+      if ('primaryAxisSizingMode' in instance && 'primaryAxisSizingMode' in mainComponent) {
+        if (instance.layoutMode === 'VERTICAL') {
+          instance.primaryAxisSizingMode = mainComponent.primaryAxisSizingMode;
+        } else if (instance.layoutMode === 'HORIZONTAL') {
+          instance.counterAxisSizingMode = mainComponent.counterAxisSizingMode;
+        }
+      }
+      // Only set fixed height if sizing mode is FIXED
+      if (shouldSetFixedSize(instance, mainComponent, 'height')) {
+        instance.resize(instance.width, mainComponent.height);
+      }
+    } else if (property === 'primaryAxisSizingMode') {
+      instance.primaryAxisSizingMode = mainComponent.primaryAxisSizingMode;
+    } else if (property === 'counterAxisSizingMode') {
+      instance.counterAxisSizingMode = mainComponent.counterAxisSizingMode;
+    } else if (property === 'primaryAxisAlignItems') {
+      instance.primaryAxisAlignItems = mainComponent.primaryAxisAlignItems;
+    } else if (property === 'counterAxisAlignItems') {
+      instance.counterAxisAlignItems = mainComponent.counterAxisAlignItems;
+    } else if (property === 'rotation') {
+      instance.rotation = mainComponent.rotation;
+    } else if (property === 'effects') {
+      instance.effects = mainComponent.effects;
+    } else if (property.startsWith('text-content-')) {
+      const index = parseInt(property.split('-')[2]);
+      const instanceTextNodes = findTextNodes(instance);
+      const mainTextNodes = findTextNodes(mainComponent);
+      if (instanceTextNodes[index] && mainTextNodes[index]) {
+        const textNode = instanceTextNodes[index];
+        const mainTextNode = mainTextNodes[index];
+        
+        // Load the font first
+        await figma.loadFontAsync(textNode.fontName as FontName);
+        textNode.characters = mainTextNode.characters;
+      }
+    } else if (property.startsWith('font-size-')) {
+      const index = parseInt(property.split('-')[2]);
+      const instanceTextNodes = findTextNodes(instance);
+      const mainTextNodes = findTextNodes(mainComponent);
+      if (instanceTextNodes[index] && mainTextNodes[index]) {
+        const textNode = instanceTextNodes[index];
+        const mainTextNode = mainTextNodes[index];
+        
+        // Load the font first
+        await figma.loadFontAsync(textNode.fontName as FontName);
+        textNode.fontSize = mainTextNode.fontSize;
+      }
+    } else if (property.startsWith('font-family-')) {
+      const index = parseInt(property.split('-')[2]);
+      const instanceTextNodes = findTextNodes(instance);
+      const mainTextNodes = findTextNodes(mainComponent);
+      if (instanceTextNodes[index] && mainTextNodes[index]) {
+        const textNode = instanceTextNodes[index];
+        const mainTextNode = mainTextNodes[index];
+        
+        // Load both fonts
+        await figma.loadFontAsync(textNode.fontName as FontName);
+        await figma.loadFontAsync(mainTextNode.fontName as FontName);
+        textNode.fontName = mainTextNode.fontName;
+      }
+    } else if (property.startsWith('text-color-')) {
+      const index = parseInt(property.split('-')[2]);
+      const instanceTextNodes = findTextNodes(instance);
+      const mainTextNodes = findTextNodes(mainComponent);
+      if (instanceTextNodes[index] && mainTextNodes[index]) {
+        const textNode = instanceTextNodes[index];
+        const mainTextNode = mainTextNodes[index];
+        
+        // Load the font first
+        await figma.loadFontAsync(textNode.fontName as FontName);
+        textNode.fills = mainTextNode.fills;
+      }
+    } else if (property.startsWith('text-style-')) {
+      const index = parseInt(property.split('-')[2]);
+      const instanceTextNodes = findTextNodes(instance);
+      const mainTextNodes = findTextNodes(mainComponent);
+      if (instanceTextNodes[index] && mainTextNodes[index]) {
+        const textNode = instanceTextNodes[index];
+        const mainTextNode = mainTextNodes[index];
+        
+        // Load the font first
+        await figma.loadFontAsync(textNode.fontName as FontName);
+        await textNode.setTextStyleIdAsync(mainTextNode.textStyleId as string);
+      }
+    }
+    
+    figma.ui.postMessage({
+      type: 'reset-result',
+      success: true,
+      property: property
+    });
+    
+    // Automatically refresh the analysis after reset
+    await analyzeOverridesForNode(instance, mainComponent);
+    
+  } catch (error: unknown) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    figma.ui.postMessage({
+      type: 'reset-result',
+      success: false,
+      error: `Failed to reset ${property}: ${errorMessage}`
+    });
+  }
+}
+
+function shouldSetFixedSize(instance: InstanceNode, mainComponent: ComponentNode, property: 'width' | 'height'): boolean {
+  // Only set fixed size if both main and instance should have fixed sizing
+  if (property === 'width') {
+    if (instance.layoutMode === 'HORIZONTAL') {
+      return mainComponent.primaryAxisSizingMode === 'FIXED';
+    } else if (instance.layoutMode === 'VERTICAL') {
+      return mainComponent.counterAxisSizingMode === 'FIXED';
+    }
+  } else if (property === 'height') {
+    if (instance.layoutMode === 'VERTICAL') {
+      return mainComponent.primaryAxisSizingMode === 'FIXED';
+    } else if (instance.layoutMode === 'HORIZONTAL') {
+      return mainComponent.counterAxisSizingMode === 'FIXED';
+    }
+  }
+  return true; // Default to setting size for non-auto-layout nodes
+}
+
+function formatAlignment(alignment: string): string {
+  const alignmentMap: Record<string, string> = {
+    'MIN': 'Start',
+    'CENTER': 'Center', 
+    'MAX': 'End',
+    'SPACE_BETWEEN': 'Space Between'
+  };
+  
+  return alignmentMap[alignment] || String(alignment);
+}
+
+function hasSizingModeChange(instance: InstanceNode, mainComponent: ComponentNode, property: 'width' | 'height'): boolean {
+  // Get sizing modes for both instance and main component
+  const instanceSizingMode = getSizingMode(instance, property);
+  const mainSizingMode = getSizingMode(mainComponent, property);
+  
+  // If sizing modes are different, it's a change
+  if (instanceSizingMode !== mainSizingMode) {
+    return true;
+  }
+  
+  // If both are FIXED, compare pixel values
+  if (instanceSizingMode === 'FIXED' && mainSizingMode === 'FIXED') {
+    return property === 'width' ? instance.width !== mainComponent.width : instance.height !== mainComponent.height;
+  }
+  
+  // If both are HUG or both are FILL, pixel differences don't matter
+  return false;
+}
+
+function getSizingMode(node: InstanceNode | ComponentNode, property: 'width' | 'height'): 'FIXED' | 'HUG' | 'FILL' {
+  // Check if this is an auto layout node
+  if ('layoutMode' in node && (node.layoutMode === 'VERTICAL' || node.layoutMode === 'HORIZONTAL')) {
+    if (property === 'width') {
+      if (node.layoutMode === 'HORIZONTAL') {
+        // In horizontal layout, width depends on primaryAxisSizingMode
+        return node.primaryAxisSizingMode === 'AUTO' ? 'HUG' : 
+               node.primaryAxisSizingMode === 'FILL' ? 'FILL' : 'FIXED';
+      } else {
+        // In vertical layout, width depends on counterAxisSizingMode  
+        return node.counterAxisSizingMode === 'AUTO' ? 'HUG' :
+               node.counterAxisSizingMode === 'FILL' ? 'FILL' : 'FIXED';
+      }
+    } else if (property === 'height') {
+      if (node.layoutMode === 'VERTICAL') {
+        // In vertical layout, height depends on primaryAxisSizingMode
+        return node.primaryAxisSizingMode === 'AUTO' ? 'HUG' :
+               node.primaryAxisSizingMode === 'FILL' ? 'FILL' : 'FIXED';
+      } else {
+        // In horizontal layout, height depends on counterAxisSizingMode
+        return node.counterAxisSizingMode === 'AUTO' ? 'HUG' :
+               node.counterAxisSizingMode === 'FILL' ? 'FILL' : 'FIXED';
+      }
+    }
+  }
+  
+  // Default to FIXED for non-auto-layout nodes
+  return 'FIXED';
 }

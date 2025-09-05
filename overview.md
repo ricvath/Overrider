@@ -106,3 +106,6 @@ Absolutely! Here’s a **step-by-step, milestone-based approach** to building th
   - Add usage tips and simple onboarding directly in the plugin.
   - Prepare for public use—update manifest, icons, description.
   - Write brief usage docs and a README.
+  - Write all the differences into a Dev-mode note attached to the Instance, so it's obvious to engineers what's different from the Main (original) component.
+
+  
